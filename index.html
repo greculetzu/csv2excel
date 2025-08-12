@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CSV → Excel Converter</title>
+  <meta name="description" content="Fast, beautiful, privacy-friendly CSV to Excel converter. Works entirely in your browser.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect rx='24' ry='24' width='128' height='128' fill='%231a1b4b'/%3E%3Cpath d='M24 36h80v56a12 12 0 0 1-12 12H36a12 12 0 0 1-12-12z' fill='%23a7f3d0'/%3E%3Cpath d='M40 31h48a9 9 0 0 1 9 9v48a9 9 0 0 1-9 9H40a9 9 0 0 1-9-9V40a9 9 0 0 1 9-9zm8 19 8 11 8-11h8l-12 16 12 16h-8l-8-11-8 11h-8l12-16-12-16h8z' fill='%230f766e'/%3E%3C/svg%3E"/>
+
+  <!-- Tailwind (CDN) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            display: ["Inter","ui-sans-serif","system-ui","-apple-system","Segoe UI"]
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- PapaParse -->
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+  <!-- SheetJS -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <style>
+    /* THEME TOKENS (default = dark) */
+    :root{
+      color-scheme: light dark;
+      --text: #e2e8f0;        /* slate-200 */
+      --text-muted: #cbd5e1;  /* slate-300 */
+      --card: rgba(17,24,39,0.55);
+      --card-border: rgba(255,255,255,0.08);
+      --soft: rgba(255,255,255,0.05);
+      --soft-border: rgba(255,255,255,0.10);
+    }
+    .light{
+      --text: #0f172a;        /* near black */
+      --text-muted: #1f2937;  /* slate-800 */
+      --card: rgba(255,255,255,0.8);
+      --card-border: rgba(0,0,0,0.06);
+      --soft: rgba(0,0,0,0.03);
+      --soft-border: rgba(0,0,0,0.08);
+    }
+
+    /* Global text uses theme tokens */
+    body { color: var(--text); }
+
+    /* Make slate utilities respect theme */
+    .text-slate-200, .text-slate-300, .text-slate-400 { color: var(--text) !important; }
+    .muted { color: var(--text-muted) !important; }
+
+    /* Backgrounds (we swap gradient via JS on toggle) */
+    body {
+      background:
+        radial-gradient(1200px 600px at 10% 10%, #c7d2fe 0%, transparent 60%),
+        radial-gradient(800px 400px at 90% 20%, #99f6e4 0%, transparent 55%),
+        radial-gradient(1000px 500px at 50% 120%, #fde68a 0%, transparent 60%),
+        linear-gradient(135deg, #0f172a, #111827);
+      min-height: 100vh;
+    }
+
+    .glass {
+      backdrop-filter: blur(14px) saturate(120%);
+      -webkit-backdrop-filter: blur(14px) saturate(120%);
+      background: var(--card);
+      border: 1px solid var(--card-border);
+    }
+    .dropzone { border: 2px dashed var(--soft-border); }
+    .dropzone.dragover { border-color: rgba(16,185,129,0.9); box-shadow: 0 0 0 4px rgba(16,185,129,0.25); }
+    .soft { background: var(--soft); border: 1px solid var(--soft-border); }
+    .scroll-shadow { mask-image: linear-gradient(to bottom, black 85%, transparent); }
+
+    /* Hide raw input over dropzone */
+    #fileInput { position:absolute; inset:0; opacity:0; cursor:pointer; }
+  </style>
+</head>
+
+<body class="font-display">
+  <!-- NAV -->
+  <header class="max-w-6xl mx-auto px-4 pt-8">
+    <nav class="flex items-center justify-between">
+      <a href="#" class="flex items-center gap-3">
+        <span class="inline-flex h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500/20 ring-1 ring-emerald-400/30">
+          <i data-lucide="table" class="w-6 h-6 text-emerald-300"></i>
+        </span>
+        <div>
+          <p class="text-lg font-semibold leading-5">CSV → Excel</p>
+          <p class="text-xs muted -mt-1">Fast. Private. In-browser.</p>
+        </div>
+      </a>
+      <div class="flex items-center gap-2">
+        <button id="themeToggle" class="glass hover:bg-white/5 rounded-xl px-3 py-2 text-sm">
+          <span class="inline-flex items-center gap-2"><i data-lucide="sun" class="w-4 h-4"></i><span>Theme</span></span>
+        </button>
+        <a href="https://github.com/" target="_blank" class="glass hover:bg-white/5 rounded-xl px-3 py-2 text-sm inline-flex items-center gap-2">
+          <i data-lucide="github" class="w-4 h-4"></i> <span>Star</span>
+        </a>
+      </div>
+    </nav>
+  </header>
+
+  <!-- HERO -->
+  <section class="max-w-6xl mx-auto px-4 pt-10 pb-6">
+    <div class="grid lg:grid-cols-2 gap-8 items-center">
+      <div>
+        <h1 class="text-4xl sm:text-5xl font-extrabold tracking-tight">Beautiful CSV → Excel Converter</h1>
+        <p class="mt-4 text-lg">Convert CSV files to polished Excel workbooks in seconds. 100% client-side: your data never leaves your browser.</p>
+        <ul class="mt-6 space-y-2 text-sm">
+          <li class="flex items-center gap-2"><i data-lucide="shield" class="w-4 h-4 text-emerald-300"></i> Privacy-first (no upload)</li>
+          <li class="flex items-center gap-2"><i data-lucide="zap" class="w-4 h-4 text-emerald-300"></i> Blazing fast with streaming parse</li>
+          <li class="flex items-center gap-2"><i data-lucide="layout" class="w-4 h-4 text-emerald-300"></i> Multi-sheet: combine multiple CSVs</li>
+        </ul>
+      </div>
+
+      <div class="glass rounded-3xl p-6 lg:p-8 shadow-2xl">
+        <!-- Tuning row -->
+        <div class="mb-4 grid sm:grid-cols-3 gap-3">
+          <label class="flex items-center gap-2 text-sm"><input id="togglePreview" type="checkbox" class="accent-emerald-400" checked> Live preview</label>
+          <label class="flex items-center gap-2 text-sm"><input id="fastMode" type="checkbox" class="accent-emerald-400"> Performance mode</label>
+          <label class="flex items-center gap-2 text-sm"><input id="zipOff" type="checkbox" class="accent-emerald-400"> Faster export</label>
+        </div>
+
+        <!-- Dropzone -->
+        <div id="dropzone" class="dropzone relative rounded-2xl p-6 sm:p-10 text-center transition-all soft">
+          <input id="fileInput" type="file" accept=".csv,text/csv" multiple />
+          <div class="pointer-events-none">
+            <div class="mx-auto h-14 w-14 rounded-2xl bg-emerald-500/20 ring-1 ring-emerald-400/20 flex items-center justify-center">
+              <i data-lucide="upload" class="w-7 h-7 text-emerald-300"></i>
+            </div>
+            <p class="mt-4 text-lg font-semibold">Drag & drop CSV files</p>
+            <p class="text-sm muted">or click to browse</p>
+          </div>
+        </div>
+
+        <!-- Options -->
+        <div class="mt-6 grid sm:grid-cols-2 gap-4">
+          <label class="block">
+            <span class="text-sm">Delimiter</span>
+            <select id="delimiter" class="mt-1 w-full rounded-xl soft px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-400">
+              <option value="auto" selected>Auto detect</option>
+              <option value=",">Comma (,)</option>
+              <option value=";">Semicolon (;)</option>
+              <option value="\t">Tab (\t)</option>
+              <option value="|">Pipe (|)</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="text-sm">Header row</span>
+            <select id="header" class="mt-1 w-full rounded-xl soft px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-400">
+              <option value="true" selected>Yes</option>
+              <option value="false">No</option>
+            </select>
+          </label>
+          <label class="block">
+            <span class="text-sm">Sheet name</span>
+            <input id="sheetName" type="text" placeholder="Data" class="mt-1 w-full rounded-xl soft px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-400"/>
+          </label>
+          <label class="block">
+            <span class="text-sm">Mode</span>
+            <select id="mode" class="mt-1 w-full rounded-xl soft px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-400">
+              <option value="single" selected>Single file → One sheet</option>
+              <option value="multi">Multi file → Many sheets</option>
+            </select>
+          </label>
+        </div>
+
+        <!-- Actions -->
+        <div class="mt-6 flex flex-col sm:flex-row gap-3">
+          <button id="convertBtn" class="flex-1 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-emerald-950 font-semibold px-4 py-3 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+            <span class="inline-flex items-center gap-2 justify-center"><i data-lucide="file-spreadsheet" class="w-5 h-5"></i> Convert to Excel</span>
+          </button>
+          <button id="clearBtn" class="rounded-xl px-4 py-3 soft">Clear</button>
+        </div>
+
+        <!-- Progress -->
+        <div id="progressWrap" class="mt-4 hidden">
+          <div class="flex items-center justify-between text-xs mb-2">
+            <span id="progressLabel">Parsing…</span>
+            <span id="progressPct">0%</span>
+          </div>
+          <div class="w-full soft rounded-full h-2 overflow-hidden">
+            <div id="progressBar" class="h-2 w-0 bg-emerald-400 transition-all"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PREVIEW -->
+  <section class="max-w-6xl mx-auto px-4 pb-16">
+    <div class="glass rounded-3xl p-6 lg:p-8">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xl font-semibold">Preview</h2>
+        <p id="fileCount" class="text-sm muted">No files loaded</p>
+      </div>
+      <div id="preview" class="mt-4 max-h-[360px] overflow-auto scroll-shadow rounded-2xl soft"></div>
+    </div>
+  </section>
+
+  <footer class="text-center text-sm muted pb-10">
+    Built with ❤️ · Works offline · Your data stays on your device
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <script>
+  // ---------- Helpers ----------
+  const $ = (sel) => document.querySelector(sel);
+
+  const state = {
+    files: /** @type {File[]} */([]),
+    parsed: /** @type {Map<string, {data:any[][], meta:any}>} */(new Map()),
+    bigFileThreshold: 8 * 1024 * 1024, // 8MB
+  };
+
+  const dropzone = $('#dropzone');
+  const fileInput = $('#fileInput');
+  const delimiterSel = $('#delimiter');
+  const headerSel = $('#header');
+  const sheetNameInput = $('#sheetName');
+  const modeSel = $('#mode');
+  const convertBtn = $('#convertBtn');
+  const clearBtn = $('#clearBtn');
+  const preview = $('#preview');
+  const fileCount = $('#fileCount');
+  const progressWrap = $('#progressWrap');
+  const progressBar = $('#progressBar');
+  const progressPct = $('#progressPct');
+  const progressLabel = $('#progressLabel');
+
+  const togglePreview = $('#togglePreview');
+  const fastModeChk = $('#fastMode');
+  const zipOffChk = $('#zipOff');
+
+  function formatBytes(bytes) {
+    const units = ['B','KB','MB','GB'];
+    let i = 0; let n = bytes;
+    while (n >= 1024 && i < units.length-1) { n /= 1024; i++; }
+    return `${n.toFixed(1)} ${units[i]}`;
+  }
+
+  function resetAll() {
+    state.files = [];
+    state.parsed.clear();
+    fileInput.value = '';
+    preview.innerHTML = '';
+    fileCount.textContent = 'No files loaded';
+    progressWrap.classList.add('hidden');
+    progressBar.style.width = '0%';
+    progressPct.textContent = '0%';
+    convertBtn.disabled = true;
+  }
+
+  function setFiles(files) {
+    state.files = files;
+    fileCount.textContent = `${files.length} file${files.length!==1?'s':''} selected`;
+    convertBtn.disabled = files.length === 0;
+    if (files.length && togglePreview.checked && files[0].size <= state.bigFileThreshold) parseForPreview(files[0]);
+    if (files.length && files[0].size > state.bigFileThreshold) {
+      preview.innerHTML = `<div class="p-4">Large file detected (${formatBytes(files[0].size)}). Preview disabled for speed. You can still convert.</div>`;
+    }
+  }
+
+  // ---------- DnD ----------
+  ['dragenter','dragover'].forEach(evt => dropzone.addEventListener(evt, e => {
+    e.preventDefault(); dropzone.classList.add('dragover');
+  }));
+  ['dragleave','drop'].forEach(evt => dropzone.addEventListener(evt, e => {
+    e.preventDefault(); dropzone.classList.remove('dragover');
+  }));
+  dropzone.addEventListener('drop', (e)=>{
+    const dt = e.dataTransfer;
+    if (!dt) return;
+    const files = Array.from(dt.files).filter(f=>/\.csv$/i.test(f.name));
+    if (files.length) setFiles(files);
+  });
+
+  // Click to browse
+  fileInput.addEventListener('change', ()=>{
+    const files = Array.from(fileInput.files || []).filter(f=>/\.csv$/i.test(f.name));
+    if (files.length) setFiles(files);
+  });
+
+  // Rerender preview when options change
+  [delimiterSel, headerSel].forEach(el=> el.addEventListener('change', ()=>{
+    if (state.files.length && togglePreview.checked && state.files[0].size <= state.bigFileThreshold) parseForPreview(state.files[0]);
+  }));
+
+  // ---------- Preview ----------
+  function parseForPreview(file){
+    if (!togglePreview.checked) { preview.innerHTML = '<div class="p-6 muted">Preview disabled.</div>'; return; }
+    preview.innerHTML = '<div class="p-6 muted">Parsing preview…</div>';
+    const config = {
+      header: headerSel.value === 'true',
+      dynamicTyping: false,
+      skipEmptyLines: 'greedy',
+      preview: 150,
+      delimiter: delimiterSel.value === 'auto' ? '' : delimiterSel.value,
+      fastMode: fastModeChk.checked || undefined,
+    };
+    Papa.parse(file, {
+      ...config,
+      complete: (res)=>{ renderPreview(res.data, !!config.header); },
+      error: (err)=>{ preview.innerHTML = `<div class="p-6 text-rose-400">Error: ${err}</div>`; }
+    });
+  }
+
+  function renderPreview(data, hasHeader){
+    try {
+      if (!Array.isArray(data) || !data.length) {
+        preview.innerHTML = '<div class="p-6 muted">No rows detected.</div>';
+        return;
+      }
+      let tableData = [];
+      let headers = [];
+      const firstRow = data[0];
+
+      if (hasHeader && firstRow && typeof firstRow === 'object' && !Array.isArray(firstRow)) {
+        // header:true => array of objects
+        headers = Object.keys(firstRow);
+        tableData = data.map(obj => headers.map(h => obj[h]));
+      } else {
+        headers = (data[0] || []).map((_, i) => `Column ${i+1}`);
+        tableData = data;
+      }
+
+      const table = document.createElement('table');
+      table.className = 'w-full text-sm';
+
+      const thead = document.createElement('thead');
+      const headerRow = document.createElement('tr');
+      headerRow.className = 'text-left';
+      headers.forEach(h => {
+        const th = document.createElement('th');
+        th.textContent = h ?? '';
+        th.className = 'px-4 py-2 font-semibold';
+        headerRow.appendChild(th);
+      });
+      thead.appendChild(headerRow);
+
+      const tbody = document.createElement('tbody');
+      const isObjectHeader = hasHeader && typeof firstRow === 'object' && !Array.isArray(firstRow);
+      const bodyRows = isObjectHeader ? tableData : tableData.slice(1);
+
+      bodyRows.forEach(r => {
+        const tr = document.createElement('tr');
+        (r || []).forEach(c => {
+          const td = document.createElement('td');
+          td.textContent = c ?? '';
+          td.className = 'px-4 py-2 border-t border-[color:var(--soft-border)]';
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+
+      table.appendChild(thead);
+      table.appendChild(tbody);
+      preview.innerHTML = '';
+      preview.appendChild(table);
+    } catch (e) {
+      preview.innerHTML = `<div class="p-6 text-rose-400">Preview error: ${e.message}</div>`;
+    }
+  }
+
+  // --- Convert (real XLSX, Blob save) ---
+  convertBtn.addEventListener('click', async ()=>{
+    if (!state.files.length) return;
+
+    state.parsed.clear();
+    progressWrap.classList.remove('hidden');
+    progressBar.style.width = '0%';
+    progressPct.textContent = '0%';
+    progressLabel.textContent = 'Parsing…';
+
+    const parseFile = (file) => new Promise((resolve, reject)=>{
+      const headerOpt = headerSel.value === 'true';
+      const aoa = [];
+      let headers = null;
+
+      Papa.parse(file, {
+        header: headerOpt,
+        dynamicTyping: false,
+        skipEmptyLines: 'greedy',
+        delimiter: delimiterSel.value === 'auto' ? '' : delimiterSel.value,
+        worker: true,
+        fastMode: fastModeChk.checked || undefined,
+        step: (results) => {
+          const row = results.data;
+          if (headerOpt) {
+            if (!headers) {
+              headers = Object.keys(row || {});
+              aoa.push(headers);
+            }
+            aoa.push(headers.map(h => (row ? row[h] : '')));
+          } else {
+            const arr = Array.isArray(row) ? row : Object.values(row || {});
+            aoa.push(arr);
+          }
+        },
+        complete: () => { state.parsed.set(file.name, { data: aoa, meta: {} }); resolve(); },
+        error: (err) => reject(err),
+      });
+    });
+
+    for (let i = 0; i < state.files.length; i++) {
+      await parseFile(state.files[i]);
+      const pct = Math.round(((i+1) / state.files.length) * 100);
+      progressBar.style.width = pct + '%';
+      progressPct.textContent = pct + '%';
+    }
+
+    progressLabel.textContent = 'Building workbook…';
+
+    // Build a real XLSX workbook
+    const wb = XLSX.utils.book_new();
+    const multi = (modeSel.value === 'multi') && state.files.length > 1;
+
+    if (multi) {
+      for (const [name, {data}] of state.parsed.entries()){
+        const safeName = sanitizeSheetName(basename(name) || 'Sheet');
+        const ws = XLSX.utils.aoa_to_sheet((data && data.length) ? data : [['']]);
+        autoSizeColumns(ws, data || []);
+        XLSX.utils.book_append_sheet(wb, ws, safeName);
+      }
+    } else {
+      const first = state.files[0];
+      const sheet = sanitizeSheetName((sheetNameInput.value.trim() || 'Data'));
+      const aoa = state.parsed.get(first.name)?.data || [];
+      const ws = XLSX.utils.aoa_to_sheet(aoa.length ? aoa : [['']]);
+      autoSizeColumns(ws, aoa);
+      XLSX.utils.book_append_sheet(wb, ws, sheet);
+    }
+
+    const outName = (state.files.length === 1)
+      ? replaceExt(state.files[0].name, '.xlsx')
+      : 'converted.xlsx';
+
+    // ---- Save as real .xlsx (force) ----
+    const wbout = XLSX.write(wb, {
+      bookType: 'xlsx',
+      type: 'array',
+      compression: !zipOffChk.checked
+    });
+
+    const blob = new Blob([wbout], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+
+    setTimeout(()=>{ progressWrap.classList.add('hidden'); }, 400);
+  });
+
+  function sanitizeSheetName(name){ return name.replace(/[\\/?*\\[\\]:]/g, ' ').slice(0,31) || 'Sheet1'; }
+  function basename(name){ return name.replace(/\.[^.]+$/, ''); }
+  function replaceExt(name, ext){ return name.replace(/\.[^.]+$/, ext); }
+
+  function autoSizeColumns(ws, data){
+    const colCount = data.reduce((m,row)=>Math.max(m,(row||[]).length||0),0);
+    const widths = new Array(colCount).fill(8);
+    const len = (v)=> (v==null?0:String(v).length);
+    data.forEach(r=>{ (r||[]).forEach((c,i)=>{ widths[i] = Math.max(widths[i], Math.min(len(c)+2, 60)); }); });
+    ws['!cols'] = widths.map(w=>({ wch: w }));
+    ws['!rows'] = [{ hpt: 22 }]; // header taller
+  }
+
+  // ---------- Clear ----------
+  clearBtn.addEventListener('click', resetAll);
+
+  // ---------- Theme toggle ----------
+  const themeToggle = document.getElementById('themeToggle');
+  let dark = true; // start dark
+
+  function setBackground(){
+    document.body.style.background = dark
+      ? `radial-gradient(1200px 600px at 10% 10%, #c7d2fe 0%, transparent 60%),
+         radial-gradient(800px 400px at 90% 20%, #99f6e4 0%, transparent 55%),
+         radial-gradient(1000px 500px at 50% 120%, #fde68a 0%, transparent 60%),
+         linear-gradient(135deg, #0f172a, #111827)`
+      : `radial-gradient(1200px 600px at 10% 10%, #dbeafe 0%, transparent 60%),
+         radial-gradient(800px 400px at 90% 20%, #a7f3d0 0%, transparent 55%),
+         radial-gradient(1000px 500px at 50% 120%, #fef3c7 0%, transparent 60%),
+         linear-gradient(135deg, #ffffff, #f8fafc)`;
+  }
+
+  themeToggle.addEventListener('click', ()=>{
+    dark = !dark;
+    document.documentElement.classList.toggle('light', !dark); // swaps theme tokens
+    setBackground();
+  });
+
+  // init
+  setBackground();
+  lucide.createIcons();
+  convertBtn.disabled = true;
+</script>
+
+</body>
+</html>
